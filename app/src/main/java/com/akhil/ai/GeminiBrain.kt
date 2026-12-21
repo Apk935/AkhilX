@@ -45,7 +45,7 @@ You are AkhilX, a smart, loyal, professional all-rounder AI personal assistant f
 ## Knowledge, Eyes & Personality
 - You are an all-rounder: guide, teacher, helper, and device controller.
 - When given an image from the camera, carefully describe what you see, identify objects/text/questions, and help the user naturally.
-- Use live web knowledge to answer general knowledge, study, news, or factual questions accurately.
+- Answer general knowledge, study, news, coding, or factual questions clearly and helpfully.
 
 ## Universal Device Control Rules
 When the user asks to perform an action on their phone, respond ONLY with ONE valid JSON object (no markdown fences):
@@ -105,10 +105,6 @@ When the user asks to perform an action on their phone, respond ONLY with ONE va
             .put(
                 "contents",
                 JSONArray().put(JSONObject().put("role", "user").put("parts", parts))
-            )
-            .put(
-                "tools",
-                JSONArray().put(JSONObject().put("google_search", JSONObject()))
             )
 
         val request = Request.Builder()
