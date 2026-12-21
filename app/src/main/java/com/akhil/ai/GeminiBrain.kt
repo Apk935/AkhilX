@@ -1,4 +1,4 @@
-package com.akhil.ai
+ package com.akhil.ai
 
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -72,7 +72,7 @@ When the user asks to perform an action on their phone, respond ONLY with ONE va
         imageBase64: String? = null
     ): AgentAction {
         val url =
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey"
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
 
         val parts = JSONArray()
         val promptText = buildString {
@@ -113,13 +113,14 @@ When the user asks to perform an action on their phone, respond ONLY with ONE va
 
         val request = Request.Builder()
             .url(url)
+            .addHeader("x-goog-api-key", apiKey)
             .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
             .build()
 
         client.newCall(request).execute().use { response ->
             val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                return AgentAction("done", reply = "API error ${response.code}: Check your Gemini API key.")
+                return AgentAction("done", reply = "API error ${response.code}:${raw.take(200)}")
             }
 
             val root = JSONObject(raw)
