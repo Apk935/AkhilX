@@ -1,4 +1,4 @@
- package com.akhilx.assistant
+package com.akhil.ai
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
@@ -20,7 +20,7 @@ class AkhilXAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Real-time events automatically handled
+        // Real-time events handled on demand
     }
 
     override fun onInterrupt() {
@@ -32,9 +32,6 @@ class AkhilXAccessibilityService : AccessibilityService() {
         instance = null
     }
 
-    /**
-     * 1. AANKH (Read Screen): Screen par dikh rahe saare buttons aur text ki list nikalta hai
-     */
     fun dumpScreenElements(): String {
         val root = rootInActiveWindow ?: return "SCREEN_EMPTY"
         val sb = StringBuilder()
@@ -72,9 +69,6 @@ class AkhilXAccessibilityService : AccessibilityService() {
         }
     }
 
-    /**
-     * 2. HAATH (Click by Text/Description): Kisi bhi app mein text ya description se click karta hai
-     */
     fun clickByText(targetText: String): Boolean {
         val root = rootInActiveWindow ?: return false
         val node = findNodeByText(root, targetText.trim()) ?: return false
@@ -111,15 +105,11 @@ class AkhilXAccessibilityService : AccessibilityService() {
             current = current.parent
             levels++
         }
-        // Fallback: Center coordinate par tap karein
         val rect = Rect()
         node.getBoundsInScreen(rect)
         return tapCoordinates(rect.centerX().toFloat(), rect.centerY().toFloat())
     }
 
-    /**
-     * 3. HAATH (Tap Coordinates): Seedha screen ke X, Y point par tap karta hai
-     */
     fun tapCoordinates(x: Float, y: Float): Boolean {
         if (x < 0 || y < 0) return false
         val path = Path().apply { moveTo(x, y) }
@@ -129,9 +119,6 @@ class AkhilXAccessibilityService : AccessibilityService() {
         return dispatchGesture(gesture, null, null)
     }
 
-    /**
-     * 4. HAATH (Type Text): Kisi bhi khule hue EditText/Search box mein text type karta hai
-     */
     fun typeText(textToType: String): Boolean {
         val root = rootInActiveWindow ?: return false
         val editable = findEditableNode(root) ?: return false
@@ -150,17 +137,12 @@ class AkhilXAccessibilityService : AccessibilityService() {
             val found = findEditableNode(node.getChild(i))
             if (found != null) return found
         }
-        // Second pass: koi bhi editable field
         if (node.isEditable) return node
         return null
     }
 
-    /**
-     * 5. SYSTEM ACTIONS: Back, Home, Scroll
-     */
     fun goHome(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
     fun goBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
-    fun openRecents(): Boolean = performGlobalAction(GLOBAL_ACTION_RECENTS)
 
     fun scrollDown(): Boolean {
         val metrics = resources.displayMetrics
