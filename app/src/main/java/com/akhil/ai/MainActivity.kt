@@ -1,8 +1,7 @@
- package com.akhil.ai
+package com.akhil.ai
 
 import android.Manifest
 import android.animation.ValueAnimator
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -15,15 +14,13 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.hardware.camera2.CameraManager
-import android.media.AudioManager
 import android.os.Bundle
+import android.provider.AlarmClock
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
-import android.telecom.TelecomManager
 import android.util.Base64
 import android.view.Gravity
 import android.view.View
@@ -39,11 +36,11 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 import kotlin.math.min
@@ -155,6 +152,7 @@ class JarvisOrbView(context: Context) : View(context) {
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private var agentJob: Job? = null
     private lateinit var chatContainer: LinearLayout
     private lateinit var chatScroll: ScrollView
     private lateinit var statusLabel: TextView
@@ -162,7 +160,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var commandInput: EditText
     private var tts: TextToSpeech? = null
     private var speechRecognizer: SpeechRecognizer? = null
-    private var torchOn = false
     private var pendingImageBase64: String? = null
 
     private val prefs by lazy { getSharedPreferences("akhilx_prefs", Context.MODE_PRIVATE) }
@@ -239,7 +236,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             setTextColor(Color.parseColor("#38BDF8"))
             background = roundBg("#0F172A", 20, "#0284C7")
             setPadding(dp(12), dp(7), dp(12), dp(7))
-            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                Toast.makeText(this@MainActivity, "Downloaded Apps mein AkhilX ON karein", Toast.LENGTH_LONG).show()
+            }
         }
         val settingsBtn = TextView(this).apply {
             text = "⚙"
@@ -458,112 +458,156 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             showApiKeyDialog()
             return
         }
+
+        agentJob?.cancel()
         addBubble(goal, isUser = true)
         setStatus("THINKING...", OrbState.THINKING)
         val brain = GeminiBrain(key)
-        val imageToSend = pendingImageBase64
-        pendingImageBase64 = null
+        val stepHistory = mutableListOf<String>()
 
-        scope.launch {
-            var history = ""
-            for (step in 1..6) {
-                val screenTree = AkhilXAccessibilityService.instance?.getScreenTree().orEmpty()
-                val action = withContext(Dispatchers.IO) {
-                    try {
-                        brain.decide(goal, screenTree, history, if (step == 1) imageToSend else null)
-                    } catch (e: Exception) {
-                        AgentAction("done", reply = "Network error: ${e.message}")
-                    }
+        agentJob = scope.launch {
+            val maxSteps = 12
+            for (step in 1..maxSteps) {
+                val service = AkhilXAccessibilityService.instance
+                val screenDump = service?.dumpScreenElements()
+                    ?: "ACCESSIBILITY_OFF (Sirf open_app, set_alarm aur chat kaam karenge)"
+
+                val action = brain.decideNextAction(goal, screenDump, stepHistory)
+                if (action.message.isNotEmpty() && action.action != "done" && action.action != "ask_user") {
+                    addBubble(action.message, isUser = false)
                 }
 
                 when (action.action) {
                     "done" -> {
-                        val reply = action.reply.ifBlank { "Ho gaya!" }
+                        val reply = action.message.ifBlank { "Kaam poora ho gaya boss!" }
                         addBubble(reply, isUser = false)
                         speak(reply)
                         setStatus("TAP ORB TO SPEAK", OrbState.IDLE)
                         return@launch
                     }
-                    "ask_permission" -> {
-                        setStatus("WAITING PERMISSION", OrbState.IDLE)
-                        showPermissionDialog(action.message.ifBlank { "Kya main ye action karoon?" })
+                    "ask_user" -> {
+                        val q = action.message.ifBlank { "Ye important kaam hai — kya main aage badhoon?" }
+                        setStatus("CONFIRM ACTION", OrbState.IDLE)
+                        showImportantConfirmDialog(q)
+                        return@launch
+                    }
+                    "set_alarm" -> {
+                        val ok = setDeviceAlarm(action.hour, action.minute, action.target)
+                        val msg = if (ok) "Alarm set ho gaya boss!" else "Alarm set karne mein problem aayi."
+                        addBubble(msg, isUser = false)
+                        speak(msg)
+                        setStatus("TAP ORB TO SPEAK", OrbState.IDLE)
                         return@launch
                     }
                     "open_app" -> {
                         val ok = openApp(action.target)
-                        history += "Opened ${action.target}: $ok\n"
+                        stepHistory.add("Step $step: open_app(${action.target}) -> $ok")
                         if (!ok) {
-                            addBubble("${action.target} app nahi mila.", isUser = false)
-                            speak("${action.target} app nahi mila.")
+                            val msg = "${action.target} app phone mein nahi mila."
+                            addBubble(msg, isUser = false)
+                            speak(msg)
                             setStatus("TAP ORB TO SPEAK", OrbState.IDLE)
                             return@launch
                         }
-                        delay(1500)
+                        delay(2000)
+                    }
+                    "click_text" -> {
+                        if (service == null) {
+                            val msg = "Pehle upar CONTROL button dabakar AkhilX Accessibility ON karein!"
+                            addBubble(msg, isUser = false)
+                            speak(msg)
+                            setStatus("TAP ORB TO SPEAK", OrbState.IDLE)
+                            return@launch
+                        }
+                        val ok = service.clickByText(action.target)
+                        stepHistory.add("Step $step: click_text(${action.target}) -> $ok")
+                        delay(1200)
                     }
                     "tap" -> {
-                        AkhilXAccessibilityService.instance?.tapAt(action.x.toFloat(), action.y.toFloat())
-                        history += "Tapped (${action.x},${action.y})\n"
+                        if (service == null) {
+                            val msg = "Pehle upar CONTROL button dabakar AkhilX Accessibility ON karein!"
+                            addBubble(msg, isUser = false)
+                            speak(msg)
+                            setStatus("TAP ORB TO SPEAK", OrbState.IDLE)
+                            return@launch
+                        }
+                        val ok = service.tapCoordinates(action.x, action.y)
+                        stepHistory.add("Step $step: tap(${action.x}, ${action.y}) -> $ok")
                         delay(1200)
                     }
                     "type_text" -> {
-                        AkhilXAccessibilityService.instance?.typeText(action.text)
-                        history += "Typed '${action.text}'\n"
-                        delay(800)
-                    }
-                    "scroll" -> {
-                        AkhilXAccessibilityService.instance?.scroll(action.direction)
-                        history += "Scrolled ${action.direction}\n"
+                        if (service == null) {
+                            val msg = "Pehle upar CONTROL button dabakar AkhilX Accessibility ON karein!"
+                            addBubble(msg, isUser = false)
+                            speak(msg)
+                            setStatus("TAP ORB TO SPEAK", OrbState.IDLE)
+                            return@launch
+                        }
+                        val ok = service.typeText(action.target)
+                        stepHistory.add("Step $step: type_text(${action.target}) -> $ok")
                         delay(1000)
                     }
-                    "press_system" -> {
-                        AkhilXAccessibilityService.instance?.pressSystem(action.key)
-                        history += "Pressed ${action.key}\n"
-                        delay(800)
+                    "scroll_down" -> {
+                        val ok = service?.scrollDown() ?: false
+                        stepHistory.add("Step $step: scroll_down -> $ok")
+                        delay(1000)
                     }
-                    "system_setting" -> {
-                        handleSystemSetting(action.setting, action.value)
-                        val msg = "${action.setting} update kar diya."
-                        addBubble(msg, isUser = false)
-                        speak(msg)
-                        setStatus("TAP ORB TO SPEAK", OrbState.IDLE)
-                        return@launch
+                    "go_home" -> {
+                        service?.goHome()
+                        stepHistory.add("Step $step: go_home")
+                        delay(1000)
                     }
-                    "answer_call" -> {
-                        answerCallSpeaker()
-                        val msg = "Call attend karke speaker on kar diya."
-                        addBubble(msg, isUser = false)
-                        speak(msg)
-                        setStatus("TAP ORB TO SPEAK", OrbState.IDLE)
-                        return@launch
+                    "go_back" -> {
+                        service?.goBack()
+                        stepHistory.add("Step $step: go_back")
+                        delay(1000)
                     }
                     else -> {
-                        val msg = action.reply.ifBlank { "Kaam samajh nahi aaya." }
+                        val msg = action.message.ifBlank { "Kaam samajh nahi aaya." }
                         addBubble(msg, isUser = false)
                         setStatus("TAP ORB TO SPEAK", OrbState.IDLE)
                         return@launch
                     }
                 }
             }
-            addBubble("6 steps ho gaye — ek baar screen check kar lo.", isUser = false)
-            speak("Is task mein 6 steps ho gaye, ek baar screen check kar lo.")
+            addBubble("12 steps ho gaye — ek baar screen check kar lo.", isUser = false)
+            speak("12 steps ho gaye, ek baar screen check kar lo.")
             setStatus("TAP ORB TO SPEAK", OrbState.IDLE)
         }
     }
 
-    private fun showPermissionDialog(summary: String) {
-        speak("Permission chahiye: $summary")
-        addBubble("Permission chahiye: $summary", isUser = false)
+    private fun showImportantConfirmDialog(summary: String) {
+        addBubble("Confirmation chahiye: $summary", isUser = false)
+        speak("Confirmation chahiye: $summary")
         AlertDialog.Builder(this)
-            .setTitle("AkhilX Permission")
+            .setTitle("Important Action")
             .setMessage(summary)
-            .setPositiveButton("Approve") { _, _ ->
-                addBubble("Approved — aap screen par final action confirm kar sakte ho.", isUser = false)
+            .setPositiveButton("Haan, Confirm") { _, _ ->
+                addBubble("Confirmed — final action ab aap screen par poora kar sakte ho.", isUser = false)
             }
             .setNegativeButton("Cancel") { _, _ ->
-                addBubble("Action cancel kar diya.", isUser = false)
+                addBubble("Cancel kar diya boss.", isUser = false)
                 speak("Theek hai, cancel kar diya.")
             }
             .show()
+    }
+
+    private fun setDeviceAlarm(hour: Int, minute: Int, label: String): Boolean {
+        return try {
+            val h = if (hour in 0..23) hour else 7
+            val m = if (minute in 0..59) minute else 0
+            val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                putExtra(AlarmClock.EXTRA_HOUR, h)
+                putExtra(AlarmClock.EXTRA_MINUTES, m)
+                putExtra(AlarmClock.EXTRA_MESSAGE, label.ifBlank { "AkhilX Alarm" })
+                putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            startActivity(intent)
+            true
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private fun openApp(nameOrPkg: String): Boolean {
@@ -574,7 +618,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
         val query = nameOrPkg.lowercase()
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = pm.queryIntentActivities(intent, 0)
+        val apps = pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
         val match = apps.firstOrNull {
             it.loadLabel(pm).toString().lowercase().contains(query) ||
                 it.activityInfo.packageName.lowercase().contains(query)
@@ -587,47 +631,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         }
         return false
-    }
-
-    private fun handleSystemSetting(setting: String, value: String) {
-        when (setting.lowercase()) {
-            "flashlight" -> {
-                val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
-                val camId = cm.cameraIdList.firstOrNull() ?: return
-                torchOn = when (value.lowercase()) {
-                    "on" -> true
-                    "off" -> false
-                    else -> !torchOn
-                }
-                cm.setTorchMode(camId, torchOn)
-            }
-            "volume" -> {
-                val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                val dir = if (value.lowercase() == "down") AudioManager.ADJUST_LOWER else AudioManager.ADJUST_RAISE
-                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI)
-            }
-            "wifi" -> startActivity(Intent(Settings.Panel.ACTION_WIFI))
-            "bluetooth" -> startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-        }
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun answerCallSpeaker() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ANSWER_PHONE_CALLS)
-            == PackageManager.PERMISSION_GRANTED
-        ) {
-            val tm = getSystemService(Context.TELECOM_SERVICE) as TelecomManager
-            tm.acceptRingingCall()
-            scope.launch {
-                delay(1200)
-                val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                am.mode = AudioManager.MODE_IN_CALL
-                @Suppress("DEPRECATION")
-                am.isSpeakerphoneOn = true
-            }
-        } else {
-            requestNeededPermissions()
-        }
     }
 
     private fun speak(text: String) {
@@ -649,6 +652,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        agentJob?.cancel()
         scope.cancel()
         speechRecognizer?.destroy()
         tts?.stop()
