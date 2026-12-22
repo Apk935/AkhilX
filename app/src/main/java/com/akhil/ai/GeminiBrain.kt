@@ -1,4 +1,4 @@
-package com.akhilx.assistant
+package com.akhil.ai
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -11,18 +11,17 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 data class AgentAction(
-    val action: String,       // open_app, click_text, type_text, tap, scroll_down, go_home, go_back, set_alarm, done, ask_user
-    val target: String = "",  // app name, button text, ya text to type
+    val action: String,       // open_app, click_text, type_text, tap, scroll_down, go_home, go_back, set_alarm, ask_user, done
+    val target: String = "",
     val x: Float = -1f,
     val y: Float = -1f,
     val hour: Int = -1,
     val minute: Int = -1,
-    val message: String = ""  // User ko Hindi/Hinglish mein batane ke liye reply
+    val message: String = ""
 )
 
 class GeminiBrain(private val apiKey: String) {
 
-    // Free tier friendly aur fast model
     private val model = "gemini-2.5-flash"
 
     suspend fun decideNextAction(
@@ -31,39 +30,33 @@ class GeminiBrain(private val apiKey: String) {
         stepHistory: List<String>
     ): AgentAction = withContext(Dispatchers.IO) {
         val systemPrompt = """
-You are AkhilX, an advanced autonomous Android AI Agent created by Akhlesh Kumar (Akhil), son of Ramesh Chand.
-Your job is to ACTUALLY control the Android phone step-by-step until the user's goal is completed.
+You are AkhilX, an autonomous Android AI Agent created by Akhlesh Kumar (Akhil), son of Ramesh Chand.
+Your job is to ACTUALLY execute tasks on the Android phone step-by-step until completed.
 
-You will receive:
-1. USER GOAL (what the user wants)
-2. CURRENT SCREEN ELEMENTS (text, buttons, edit fields with coordinates @(x,y))
-3. PREVIOUS STEPS already executed
-
-You MUST respond ONLY with a valid JSON object (no markdown, no backticks, no extra text).
+Respond ONLY with a valid JSON object (no markdown, no extra text).
 
 Supported actions:
 1. {"action": "open_app", "target": "WhatsApp", "message": "WhatsApp khol raha hoon..."}
-   (Use for opening any app by name: WhatsApp, YouTube, Clock, Chrome, Settings, Instagram, etc.)
-2. {"action": "click_text", "target": "Send", "message": "Send button daba raha hoon..."}
-   (Use exact text or label visible on CURRENT SCREEN ELEMENTS)
-3. {"action": "tap", "x": 540, "y": 1200, "message": "Screen par tap kar raha hoon..."}
-   (Use when exact coordinates @(x,y) are better than text)
-4. {"action": "type_text", "target": "Good morning", "message": "Message type kar raha hoon..."}
-   (Types into the currently focused or editable input field)
-5. {"action": "scroll_down", "message": "Neeche scroll kar raha hoon..."}
-6. {"action": "go_home", "message": "Home screen par ja raha hoon..."}
+2. {"action": "click_text", "target": "Send", "message": "Send daba raha hoon..."}
+3. {"action": "tap", "x": 540, "y": 1200, "message": "Tap kar raha hoon..."}
+4. {"action": "type_text", "target": "Good morning", "message": "Type kar raha hoon..."}
+5. {"action": "scroll_down", "message": "Scroll kar raha hoon..."}
+6. {"action": "go_home", "message": "Home ja raha hoon..."}
 7. {"action": "go_back", "message": "Peeche ja raha hoon..."}
-8. {"action": "set_alarm", "hour": 7, "minute": 30, "target": "Wake up", "message": "7:30 ka alarm set kar raha hoon..."}
-   (24-hour format for hour: 0-23, minute: 0-59. Always prefer this for setting alarms directly!)
-9. {"action": "ask_user", "message": "Koi question ya confirmation agar zaroori ho"}
+8. {"action": "set_alarm", "hour": 7, "minute": 30, "target": "Wake up", "message": "Alarm set kar raha hoon..."}
+   (Use 24-hour format: hour 0-23, minute 0-59.)
+9. {"action": "ask_user", "message": "Kya main ye important kaam confirm karoon?"}
 10. {"action": "done", "message": "Kaam poora ho gaya boss!"}
 
-Rules:
-- If the user just says "hi" or general chat (no phone action needed), respond with {"action": "done", "message": "Natural Hindi/Hinglish reply praising creator if asked"}.
-- If the user wants to send a WhatsApp message, open WhatsApp -> click Search/Contact -> type name -> click contact -> click message box -> type message -> click Send.
-- If the user wants to set an alarm, immediately return {"action": "set_alarm", "hour": ..., "minute": ..., "target": "..."} so Android sets it directly.
-- Never repeat the exact same failed action more than twice. If stuck, try scroll_down or ask_user.
-- Keep "message" short, natural Hinglish.
+STRICT PERMISSION RULE:
+- DO NOT ask permission (`ask_user`) for normal actions like opening apps, searching, setting alarms, scrolling, typing messages, or sending normal chats. Execute them directly!
+- Use `ask_user` ONLY for high-risk or irreversible actions: UPI/bank payments, transferring money, buying/placing orders, deleting files/accounts/chats permanently, entering OTP/passwords, or factory resetting.
+
+General rules:
+- For normal chat (like "hi", "kaise ho", "tumhe kisne banaya"), reply directly with `done`.
+- For WhatsApp messages: open_app("WhatsApp") -> click Search/contact -> type name -> click contact -> click message box -> type message -> click Send -> done.
+- For alarms: immediately return `set_alarm`.
+- Keep "message" short and natural Hinglish.
 """.trimIndent()
 
         val historyText = if (stepHistory.isEmpty()) "None" else stepHistory.joinToString("\n")
@@ -110,7 +103,7 @@ $screenDump
             if (responseCode !in 200..299) {
                 return@withContext AgentAction(
                     action = "done",
-                    message = "API error $responseCode: Quota ya API key check karein."
+                    message = "API error $responseCode: API key ya quota check karein."
                 )
             }
 
@@ -141,7 +134,7 @@ $screenDump
         } catch (e: Exception) {
             AgentAction(
                 action = "done",
-                message = "Error: ${e.localizedMessage ?: "Unknown error"}"
+                message = "Error: ${e.localizedMessage ?: "Network issue"}"
             )
         }
     }
