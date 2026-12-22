@@ -22,7 +22,7 @@ data class AgentAction(
 
 class GeminiBrain(private val apiKey: String) {
 
-    private val model = "gemini-2.5-flash"
+    private val model = "gemini-2.5-flash-lite"
 
     suspend fun decideNextAction(
         userGoal: String,
